@@ -1,41 +1,33 @@
-import re
-from dataclasses import dataclass
-from typing import Optional
+import subprocess
+import logging
+from typing import List, Dict, Union
 
-@dataclass
-class ErrorContext:
-    file: str
-    line: int
-    message: str
-    snippet: str
+logger = logging.getLogger(__name__)
 
-def parse_logs(logs: str) -> Optional[ErrorContext]:
-    pattern = re.compile(
-        r"(?P<file>[\w\-\./\\]+\.(?:ts|tsx|js|jsx|py|go|rs|java|c|cpp))"  
-        r"[:\(](?P<line>\d+)[\):]"                                        
-        r"(?:\d+:)?\s+"                                                   
-        r"(?P<msg>.*)",                                                   
-        re.IGNORECASE
-    )
+def run_command(cmd: List[str], cwd: str = ".") -> Dict[str, Union[bool, str]]:
+    logger.info(f"Running command: {' '.join(cmd)} in {cwd}")
 
-    lines = logs.splitlines()
-
-    for i, line in enumerate(lines):
-        match = pattern.search(line)
-        if not match:
-            continue
-
-        data = match.groupdict()
-        
-        start = i
-        end = min(len(lines), i + 6)
-        context_snippet = "\n".join(lines[start:end])
-
-        return ErrorContext(
-            file=data["file"],
-            line=int(data["line"]),
-            message=data["msg"].strip(),
-            snippet=context_snippet
+    try:
+        result = subprocess.run(
+            cmd,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=300
         )
+        
+        full_log = f"{result.stdout}\n{result.stderr}".strip()
 
-    return None
+        if result.returncode == 0:
+            return {"success": True, "logs": full_log}
+        
+        logger.warning(f"Command failed with code {result.returncode}")
+        return {"success": False, "logs": full_log}
+
+    except subprocess.TimeoutExpired:
+        logger.error("Command timed out")
+        return {"success": False, "logs": "Error: Process timed out after 5 minutes."}
+        
+    except Exception as e:
+        logger.exception("Unexpected error running command")
+        return {"success": False, "logs": str(e)}
